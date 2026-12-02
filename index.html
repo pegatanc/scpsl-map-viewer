@@ -33,6 +33,7 @@
     <select id="holiday" aria-label="Holiday">
       <option>None</option><option>Christmas</option><option>Halloween</option><option>AprilFools</option>
     </select>
+    <label><input type="checkbox" id="labels" checked style="width:auto"> Labels</label>
     <button>View</button>
   </form>
   <span id="status">Loading templates…</span>
@@ -41,12 +42,12 @@
 <div id="tip"></div>
 <footer>
   Get the seed in-game: open the console (<kbd>~</kbd>) and type <code>seed</code>. Layout data for game version <span id="ver"></span>.
-  Generator: <a href="https://github.com/kldhsh123/scpsl-map-seed">kldhsh123/scpsl-map-seed</a> (Apache-2.0). Fan tool, not affiliated with Northwood Studios.
+  Generator: <a href="https://github.com/kldhsh123/scpsl-map-seed">kldhsh123/scpsl-map-seed</a> (Apache-2.0). Room icons: SCP-079 map art from SCP: Secret Laboratory by Northwood Studios, <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>. Fan tool, not affiliated with Northwood Studios.
 </footer>
 <script type="module">
 import { generateMap, getTemplateInfo } from './src/index.js';
 
-const ZONES = { LightContainment: ['Light Containment', '#5b8c5a'], HeavyContainment: ['Heavy Containment', '#a0533f'], Entrance: ['Entrance Zone', '#4f6fa8'] };
+const ZONES = { LightContainment: ['Light Containment', '#9fd49b'], HeavyContainment: ['Heavy Containment', '#e3957a'], Entrance: ['Entrance Zone', '#93b3ec'] };
 const CELL = 15, PX = 60, PAD = 10; // world units per grid cell, pixels per cell
 const $ = (id) => document.getElementById(id);
 const tip = $('tip');
@@ -66,12 +67,39 @@ const SHORT = {
   Testroom: 'Test', EvacShelter: 'Shelter', ClassDSpawn: 'D-Spawn', Glassroom: '372', Greenhouse: 'Plants'
 };
 
+// SCP-079 map icons extracted from the game (sharedassets2.assets), prefab -> icon name.
+const PREFAB_ICONS = await (await fetch('./icons/prefab-icons.json')).json();
+const ICON_IMG = {};
+await Promise.all([...new Set(Object.values(PREFAB_ICONS))].map((name) => new Promise((ok) => {
+  const img = new Image();
+  img.onload = img.onerror = ok;
+  img.src = `./icons/${name}.png`;
+  ICON_IMG[name] = img;
+})));
+const tinted = new Map();
+function tintedIcon(name, color) {
+  const key = name + color;
+  if (!tinted.has(key)) {
+    const c = new OffscreenCanvas(256, 256), x = c.getContext('2d');
+    x.drawImage(ICON_IMG[name], 0, 0);
+    x.globalCompositeOperation = 'source-in';
+    x.fillStyle = color; x.fillRect(0, 0, 256, 256);
+    tinted.set(key, c);
+  }
+  return tinted.get(key);
+}
+const iconFor = (r) => {
+  const name = PREFAB_ICONS[r.prefabName.replace(/ (Christmas|Halloween)$/, '')];
+  return name && ICON_IMG[name].naturalWidth ? name : null;
+};
+
 function drawZone(zone, rooms) {
   const [title, color] = ZONES[zone.zone.name];
   const b = zone.bounds;
-  // Same projection as the generator's render.zonePosition: x mirrored, z grows downward.
-  const sx = (x) => PAD + (b.maxX - x) / CELL * PX + PX / 2;
-  const sy = (z) => PAD + (z - b.minZ) / CELL * PX + PX / 2;
+  // Top-down projection (world +x right, +z up). With this projection every 079 icon lines up with
+  // the room's connectors when rotated clockwise by rotationY with no per-icon offset.
+  const sx = (x) => PAD + (x - b.minX) / CELL * PX + PX / 2;
+  const sy = (z) => PAD + (b.maxZ - z) / CELL * PX + PX / 2;
   const w = b.width / CELL * PX + PAD * 2, h = b.height / CELL * PX + PAD * 2;
 
   const sec = document.createElement('section');
@@ -84,17 +112,21 @@ function drawZone(zone, rooms) {
   g.lineCap = 'round';
 
   for (const r of rooms) {
-    const cx = sx(r.position.x), cy = sy(r.position.z), named = r.name.name !== 'Unnamed';
+    const cx = sx(r.position.x), cy = sy(r.position.z), icon = iconFor(r);
+    if (icon) {
+      g.save(); g.translate(cx, cy); g.rotate(r.rotationY * Math.PI / 180);
+      g.drawImage(tintedIcon(icon, color), -PX / 2, -PX / 2, PX, PX);
+      g.restore();
+      continue;
+    }
+    // ponytail: fallback pipe drawing for prefabs without a 079 icon.
     g.strokeStyle = color; g.lineWidth = PX * 0.32;
     for (const c of r.connectorInstances) {
       g.beginPath(); g.moveTo(cx, cy); g.lineTo(sx(c.worldPosition.x), sy(c.worldPosition.z)); g.stroke();
     }
-    const s = named ? PX * 0.62 : PX * 0.32;
-    g.fillStyle = named ? '#e8e2cf' : color;
-    g.fillRect(cx - s / 2, cy - s / 2, s, s);
   }
   g.font = 'bold 10px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  for (const r of rooms) {
+  for (const r of $('labels').checked ? rooms : []) {
     const label = shortName(r);
     if (!label) continue;
     const cx = sx(r.position.x), cy = sy(r.position.z);
@@ -138,6 +170,8 @@ $('f').onsubmit = (e) => {
   history.replaceState(null, '', `?seed=${encodeURIComponent(seed)}${holiday === 'None' ? '' : `&holiday=${holiday}`}`);
   show(seed, holiday);
 };
+
+$('labels').onchange = () => { if ($('seed').value.trim()) show($('seed').value.trim(), $('holiday').value); };
 
 const q = new URLSearchParams(location.search);
 if (q.get('holiday')) $('holiday').value = q.get('holiday');
