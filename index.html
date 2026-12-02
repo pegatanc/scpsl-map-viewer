@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SCP:SL Seed Map Viewer</title>
+<style>
+  :root { color-scheme: dark; --bg: #0e1013; --panel: #171a1f; --text: #d8dde3; --muted: #8a939e; --accent: #e0b341; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.4 system-ui, sans-serif; }
+  header { padding: 16px 20px; background: var(--panel); display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  h1 { font-size: 1.15rem; margin: 0 16px 0 0; }
+  form { display: flex; flex-wrap: wrap; gap: 8px; }
+  input, select, button { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid #333a44; background: #0e1013; color: var(--text); }
+  input { width: 14ch; }
+  button { background: var(--accent); color: #111; border: 0; font-weight: 600; cursor: pointer; }
+  #status { color: var(--muted); }
+  #status.err { color: #ff6b6b; }
+  main { display: flex; flex-wrap: wrap; gap: 24px; padding: 20px; justify-content: center; }
+  section { background: var(--panel); border-radius: 10px; padding: 12px; }
+  h2 { font-size: 1rem; margin: 0 0 8px; }
+  canvas { display: block; max-width: 100%; height: auto; }
+  #tip { position: fixed; pointer-events: none; background: #000d; padding: 4px 8px; border-radius: 4px; font-size: 13px; display: none; }
+  footer { color: var(--muted); font-size: 12px; padding: 0 20px 20px; text-align: center; }
+  footer a { color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>SCP:SL Seed Map Viewer</h1>
+  <form id="f">
+    <input id="seed" inputmode="numeric" placeholder="Map seed" required aria-label="Map seed">
+    <select id="holiday" aria-label="Holiday">
+      <option>None</option><option>Christmas</option><option>Halloween</option><option>AprilFools</option>
+    </select>
+    <button>View</button>
+  </form>
+  <span id="status">Loading templates…</span>
+</header>
+<main id="maps"></main>
+<div id="tip"></div>
+<footer>
+  Get the seed in-game: open the console (<kbd>~</kbd>) and type <code>seed</code>. Layout data for game version <span id="ver"></span>.
+  Generator: <a href="https://github.com/kldhsh123/scpsl-map-seed">kldhsh123/scpsl-map-seed</a> (Apache-2.0). Fan tool, not affiliated with Northwood Studios.
+</footer>
+<script type="module">
+import { generateMap, getTemplateInfo } from './src/index.js';
+
+const ZONES = { LightContainment: ['Light Containment', '#5b8c5a'], HeavyContainment: ['Heavy Containment', '#a0533f'], Entrance: ['Entrance Zone', '#4f6fa8'] };
+const CELL = 15, PX = 60, PAD = 10; // world units per grid cell, pixels per cell
+const $ = (id) => document.getElementById(id);
+const tip = $('tip');
+
+$('ver').textContent = getTemplateInfo().gameVersion;
+$('status').textContent = '';
+
+function shortName(room) {
+  const n = room.name.name;
+  if (n === 'Unnamed') return '';
+  const s = n.replace(/^(Lcz|Hcz|Ez)/, '');
+  return SHORT[s] ?? s.replace('Checkpoint', 'Chkp ');
+}
+const SHORT = {
+  CheckpointToEntranceZone: 'Chkp EZ', ComputerRoom: 'PC Room', AcroamaticAbatement: 'Water', WaysideIncinerator: 'Incinerator',
+  OfficeStoried: 'Office 2F', OfficeLarge: 'Office L', OfficeSmall: 'Office S', CollapsedTunnel: 'Collapsed', RampTunnel: 'Ramp',
+  Testroom: 'Test', EvacShelter: 'Shelter', ClassDSpawn: 'D-Spawn', Glassroom: '372', Greenhouse: 'Plants'
+};
+
+function drawZone(zone, rooms) {
+  const [title, color] = ZONES[zone.zone.name];
+  const b = zone.bounds;
+  // Same projection as the generator's render.zonePosition: x mirrored, z grows downward.
+  const sx = (x) => PAD + (b.maxX - x) / CELL * PX + PX / 2;
+  const sy = (z) => PAD + (z - b.minZ) / CELL * PX + PX / 2;
+  const w = b.width / CELL * PX + PAD * 2, h = b.height / CELL * PX + PAD * 2;
+
+  const sec = document.createElement('section');
+  sec.innerHTML = `<h2>${title} <small style="color:var(--muted)">(${rooms.length} rooms)</small></h2>`;
+  const cv = document.createElement('canvas');
+  const dpr = devicePixelRatio || 1;
+  cv.width = w * dpr; cv.height = h * dpr; cv.style.width = w + 'px';
+  const g = cv.getContext('2d');
+  g.scale(dpr, dpr);
+  g.lineCap = 'round';
+
+  for (const r of rooms) {
+    const cx = sx(r.position.x), cy = sy(r.position.z), named = r.name.name !== 'Unnamed';
+    g.strokeStyle = color; g.lineWidth = PX * 0.32;
+    for (const c of r.connectorInstances) {
+      g.beginPath(); g.moveTo(cx, cy); g.lineTo(sx(c.worldPosition.x), sy(c.worldPosition.z)); g.stroke();
+    }
+    const s = named ? PX * 0.62 : PX * 0.32;
+    g.fillStyle = named ? '#e8e2cf' : color;
+    g.fillRect(cx - s / 2, cy - s / 2, s, s);
+  }
+  g.font = 'bold 10px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  for (const r of rooms) {
+    const label = shortName(r);
+    if (!label) continue;
+    const cx = sx(r.position.x), cy = sy(r.position.z);
+    g.lineWidth = 3; g.strokeStyle = '#000'; g.strokeText(label, cx, cy);
+    g.fillStyle = '#fff'; g.fillText(label, cx, cy);
+  }
+
+  cv.onmousemove = (e) => {
+    const rect = cv.getBoundingClientRect(), k = w / rect.width;
+    const mx = (e.clientX - rect.left) * k, my = (e.clientY - rect.top) * k;
+    const r = rooms.find((r) => Math.abs(sx(r.position.x) - mx) < PX / 2 && Math.abs(sy(r.position.z) - my) < PX / 2);
+    if (!r) { tip.style.display = 'none'; return; }
+    tip.textContent = `${r.name.name === 'Unnamed' ? r.shape.name : r.name.name} · ${r.prefabName}`;
+    tip.style.display = 'block'; tip.style.left = e.clientX + 12 + 'px'; tip.style.top = e.clientY + 12 + 'px';
+  };
+  cv.onmouseleave = () => { tip.style.display = 'none'; };
+  sec.append(cv);
+  return sec;
+}
+
+function show(seed, holiday) {
+  const maps = $('maps');
+  maps.replaceChildren();
+  try {
+    const map = generateMap(seed, { holiday });
+    const byId = new Map(map.rooms.map((r) => [r.id, r]));
+    for (const zone of map.zones) {
+      if (ZONES[zone.zone.name]) maps.append(drawZone(zone, zone.roomIds.map((id) => byId.get(id))));
+    }
+    $('status').className = '';
+    $('status').textContent = `Seed ${map.seed} · ${map.rooms.length} rooms`;
+  } catch (err) {
+    $('status').className = 'err';
+    $('status').textContent = err.message;
+  }
+}
+
+$('f').onsubmit = (e) => {
+  e.preventDefault();
+  const seed = $('seed').value.trim(), holiday = $('holiday').value;
+  history.replaceState(null, '', `?seed=${encodeURIComponent(seed)}${holiday === 'None' ? '' : `&holiday=${holiday}`}`);
+  show(seed, holiday);
+};
+
+const q = new URLSearchParams(location.search);
+if (q.get('holiday')) $('holiday').value = q.get('holiday');
+if (q.get('seed')) { $('seed').value = q.get('seed'); show(q.get('seed'), $('holiday').value); }
+</script>
+</body>
+</html>
